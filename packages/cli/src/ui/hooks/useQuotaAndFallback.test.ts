@@ -36,6 +36,7 @@ import {
   shouldShowEmptyWalletMenu,
   logBillingEvent,
   G1_CREDIT_TYPE,
+  getDisplayString,
 } from '@google/gemini-cli-core';
 import { useQuotaAndFallback } from './useQuotaAndFallback.js';
 import type { UseHistoryManagerReturn } from './useHistoryManager.js';
@@ -161,35 +162,7 @@ describe('useQuotaAndFallback', () => {
       );
     });
 
-    it('should auto-retry transient capacity failures in low verbosity mode', async () => {
-      const { result } = renderHook(() =>
-        useQuotaAndFallback({
-          config: mockConfig,
-          historyManager: mockHistoryManager,
-          userTier: UserTierId.FREE,
-          setModelSwitchedFromQuotaError: mockSetModelSwitchedFromQuotaError,
-          onShowAuthSelection: mockOnShowAuthSelection,
-          paidTier: null,
-          settings: mockSettings,
-          errorVerbosity: 'low',
-        }),
-      );
-
-      const handler = setFallbackHandlerSpy.mock
-        .calls[0][0] as FallbackModelHandler;
-      const intent = await handler(
-        'gemini-pro',
-        'gemini-flash',
-        new RetryableQuotaError('retryable quota', mockGoogleApiError, 5),
-      );
-
-      expect(intent).toBe('retry_once');
-      expect(result.current.proQuotaRequest).toBeNull();
-      expect(mockSetModelSwitchedFromQuotaError).not.toHaveBeenCalledWith(true);
-      expect(mockConfig.setQuotaErrorOccurred).not.toHaveBeenCalledWith(true);
-    });
-
-    it('should still prompt for terminal quota in low verbosity mode', async () => {
+    it('should prompt for terminal quota', async () => {
       const { result } = renderHook(() =>
         useQuotaAndFallback({
           config: mockConfig,
@@ -420,7 +393,7 @@ describe('useQuotaAndFallback', () => {
       ];
 
       for (const { description, error } of testCases) {
-        it(`should handle ${description} correctly`, async () => {
+        it(`should auto-fallback for ${description}`, async () => {
           const { result } = renderHook(() =>
             useQuotaAndFallback({
               config: mockConfig,
@@ -437,44 +410,30 @@ describe('useQuotaAndFallback', () => {
           const handler = setFallbackHandlerSpy.mock
             .calls[0][0] as FallbackModelHandler;
 
-          let promise: Promise<FallbackIntent | null>;
-          act(() => {
-            promise = handler('model-A', 'model-B', error);
-          });
+          const intent = await handler('model-A', 'model-B', error);
 
-          // The hook should now have a pending request for the UI to handle
-          const request = result.current.proQuotaRequest;
-          expect(request).not.toBeNull();
-          expect(request?.failedModel).toBe('model-A');
-          expect(request?.isTerminalQuotaError).toBe(false);
-
-          // Check that the correct initial message was generated
-          expect(mockHistoryManager.addItem).not.toHaveBeenCalled();
-          const message = request!.message;
-          expect(message).toContain(
-            'We are currently experiencing high demand.',
-          );
-
-          // Simulate the user choosing to continue with the fallback model
-          act(() => {
-            result.current.handleProQuotaChoice('retry_always');
-          });
-
-          expect(mockSetModelSwitchedFromQuotaError).toHaveBeenCalledWith(true);
-          // The original promise from the handler should now resolve
-          const intent = await promise!;
+          // The handler should immediately return the correct intent
           expect(intent).toBe('retry_always');
 
-          // The pending request should be cleared from the state
+          // A dialog should NOT be shown
           expect(result.current.proQuotaRequest).toBeNull();
+
+          // State flags should be set
+          expect(mockSetModelSwitchedFromQuotaError).toHaveBeenCalledWith(true);
           expect(mockConfig.setQuotaErrorOccurred).toHaveBeenCalledWith(true);
 
-          // Check for the "Switched to fallback model" message
+          // Check for the "Automatically trying" message
           expect(mockHistoryManager.addItem).toHaveBeenCalledTimes(1);
           const lastCall = (mockHistoryManager.addItem as Mock).mock
             .calls[0][0];
           expect(lastCall.type).toBe(MessageType.INFO);
-          expect(lastCall.text).toContain('Switched to fallback model model-B');
+          expect(lastCall.text).toBe(
+            `Model "${getDisplayString(
+              'model-A',
+            )}" is currently experiencing high demand. Automatically trying the fallback model, ${getDisplayString(
+              'model-B',
+            )}.`,
+          );
         });
       }
 

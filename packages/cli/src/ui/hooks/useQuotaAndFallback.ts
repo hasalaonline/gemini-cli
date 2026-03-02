@@ -159,22 +159,28 @@ export function useQuotaAndFallback({
           message = messageLines.join('\n');
         }
       } else {
-        const messageLines = [
-          `We are currently experiencing high demand.`,
-          'We apologize and appreciate your patience.',
-          '/model to switch models.',
-        ];
-        message = messageLines.join('\n');
-      }
+        // This is the "high demand" / transient error case.
+        // Instead of preparing a message for a dialog, we will perform
+        // an automatic fallback.
+        historyManager.addItem(
+          {
+            type: MessageType.INFO,
+            text: `Model "${getDisplayString(
+              failedModel,
+            )}" is currently experiencing high demand. Automatically trying the fallback model, ${getDisplayString(
+              fallbackModel,
+            )}.`,
+          },
+          Date.now(),
+        );
 
-      // In low verbosity mode, auto-retry transient capacity failures
-      // without interrupting with a dialog.
-      if (
-        errorVerbosity === 'low' &&
-        !isTerminalQuotaError &&
-        !isModelNotFoundError
-      ) {
-        return 'retry_once';
+        // Set state flags consistent with a quota error.
+        setModelSwitchedFromQuotaError(true);
+        config.setQuotaErrorOccurred(true);
+
+        // Immediately signal the intent to retry with the fallback model,
+        // bypassing the UI dialog.
+        return 'retry_always';
       }
 
       setModelSwitchedFromQuotaError(true);
